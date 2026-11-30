@@ -109,6 +109,38 @@ function PL.Trend(itemID, now)
   return (change > band and "RISING") or (change < -band and "FALLING") or "STABLE", med, change
 end
 
+-- Read-only market observations for companion addons. These are asking prices and
+-- listed quantities, not completed sales, demand or sell-through probabilities.
+-- All observations belong to the active realm/faction. Returned tables are new.
+function PL.MarketSnapshot(itemID, days, now)
+  itemID = C.SafeNumber(itemID)
+  if not itemID then return nil end
+  local it = realm and realm.items[itemID]
+  if not it then return nil end
+  days = math.max(1, math.min(90, C.SafeNumber(days) or 7))
+  now = C.SafeNumber(now) or C.Now()
+  local cutoff = now - days * 86400
+  local prices, first, last, latest, lo, hi = {}, nil, nil, nil, nil, nil
+  for _, p in ipairs(it.pts) do
+    local t, price = C.SafeNumber(p.t), C.SafeNumber(p.min)
+    if t and price and price > 0 and t >= cutoff and t <= now then
+      prices[#prices + 1] = price
+      first = first and math.min(first, t) or t
+      lo = lo and math.min(lo, price) or price
+      hi = hi and math.max(hi, price) or price
+      if not last or t >= last then last, latest = t, p end
+    end
+  end
+  if #prices == 0 then return nil end
+  local med = PL.Median(prices)
+  local qty = C.SafeNumber(latest.qty)
+  if qty and qty < 0 then qty = nil end
+  return { itemID = itemID, realm = C.RealmFaction(), days = days, observations = #prices,
+    firstAt = first, latestAt = last, ageSeconds = now - last, spanSeconds = last - first,
+    min = lo, max = hi, median = med, latest = C.SafeNumber(latest.min),
+    listedQuantity = qty, source = latest.src, rangeRatio = (hi - lo) / med }
+end
+
 local function csvField(s)
   s = tostring(s or "")
   if s:find('[,"\n]') then s = '"' .. s:gsub('"', '""') .. '"' end
@@ -244,6 +276,7 @@ ns.Hub.Provide("trend", ADDON, function(itemID)
   local label, med, change = PL.Trend(itemID)
   if med then return { label = label, median = med, change = change } end
 end)
+ns.Hub.Provide("market_snapshot", ADDON, function(itemID) return PL.MarketSnapshot(itemID) end)
 Core.RegisterTextPanel("Prices", function()
   local n, scans, last = PL.Stats()
   local items, points, kb = PL.Size()
