@@ -94,4 +94,21 @@ check(KennyPriceLog.GetLatest(424242) == nil, "no Auctionator: no price, no erro
 local items, points, kb = KennyPriceLog.Size()
 check(items > 0 and points >= items and kb >= 0, "size readout")
 check(KennyAddonsHub.prices.PriceLog ~= nil, "registered as the shared price store")
+-- Read-only observation summary; no inferred sales, no stale/future points.
+local stamp = W.now + 20 * 86400
+PL.Record(98765, "Test market", 999, nil, 1, "scan", stamp - 8 * 86400)
+PL.Record(98765, nil, 100, nil, 5, "scan", stamp - 2 * 86400)
+PL.Record(98765, nil, 120, nil, 8, "scan", stamp - 86400)
+PL.Record(98765, nil, 80, nil, 12, "scan", stamp - 60)
+PL.Record(98765, nil, 500, nil, 90, "scan", stamp + 60)
+local market = PL.MarketSnapshot(98765, 7, stamp)
+check(market.observations == 3 and market.min == 80 and market.max == 120 and market.median == 100, "market summary excludes old and future observations")
+check(market.latest == 80 and market.ageSeconds == 60 and market.listedQuantity == 12 and market.realm == "TestRealm-Alliance", "latest observation and provenance")
+check(market.spanSeconds == 2 * 86400 - 60 and market.rangeRatio == 0.4, "span and observed range")
+market.latest = 0
+check(PL.MarketSnapshot(98765, 7, stamp).latest == 80, "snapshot does not mutate saved data")
+check(PL.MarketSnapshot(123456, 7, stamp) == nil, "missing data remains unknown")
+check(PL.MarketSnapshot(98765, 7, stamp + 100 * 86400) == nil, "expired observations not used")
+local shared = KennyAddonsHub.Ask("market_snapshot", 2318)
+check(shared and shared.itemID == 2318, "market snapshot available to companion addons")
 W.done("PriceLog")
