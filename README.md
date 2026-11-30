@@ -2,6 +2,13 @@
 
 # Price Log (WoW: Forever) v0.3.2
 
+[![MasterRed](https://img.shields.io/badge/MasterRed-Play%20smarter%20%7C%20Know%20more-DB353A?labelColor=141416)](https://github.com/masterred92) ![Independent developer](https://img.shields.io/badge/Independent-Developer-E7E7EA?labelColor=141416)
+
+**Build a history of auction house prices from your own scans and searches.**
+
+[Explore the MasterRed addon collection](https://github.com/masterred92)
+
+
 [![Tests](https://github.com/masterred92/PriceLog/actions/workflows/tests.yml/badge.svg)](https://github.com/masterred92/PriceLog/actions/workflows/tests.yml) [![WoW: Forever](https://img.shields.io/badge/WoW%3A%20Forever-Interface%2016001-c8a165)](https://github.com/masterred92/PriceLog/blob/main/PriceLog.toc) [![Release](https://img.shields.io/github/v/release/masterred92/PriceLog?label=release)](https://github.com/masterred92/PriceLog/releases) [![License: MIT](https://img.shields.io/github/license/masterred92/PriceLog)](https://github.com/masterred92/PriceLog/blob/main/LICENSE) [![CurseForge](https://img.shields.io/badge/CurseForge-PriceLog-f16436)](https://www.curseforge.com/wow/addons/pricelog) [![Wago](https://img.shields.io/badge/Wago-PriceLog-c1272d)](https://addons.wago.io/addons/pricelog)
 
 Records auction house prices **from your own scans and searches** into SavedVariables, kept separately for each realm and faction:
@@ -53,3 +60,8 @@ MIT. Written from scratch; no code copied from other addons.
 
 ## Development
 `tests/run.sh [path-to-wow-ui-source-forever]` runs `luac -p`, luacheck, the mock-client tests and (with a path) the API check against Blizzard's UI source. GitHub Actions runs the same on every push. Releases are packaged by [BigWigsMods/packager](https://github.com/BigWigsMods/packager) only when a `v*` tag is pushed.
+
+## More from MasterRed
+
+- [Mat Tooltip](https://github.com/masterred92/MatTooltip)
+- [Dwarf Explorer's Bible](https://github.com/masterred92/DwarfExplorersBible)
