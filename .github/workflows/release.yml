@@ -1,19 +1,25 @@
-# Packages and publishes to CurseForge, Wago and GitHub Releases. Runs ONLY when a v* tag is pushed.
-# A plain tag (v0.1.0, v0.1.1) publishes as a full Release; a tag containing "beta" or "alpha" would publish as beta/alpha.
-# Use annotated tags. Project IDs are already in PriceLog.toc. Before the first tag, Kenny must add the repo secrets
-# CF_API_TOKEN and WAGO_API_TOKEN (GITHUB_TOKEN is automatic) and set workflow permissions to read/write.
+# Publish stable versions after successful default-branch Tests; manual version tags still work.
+# A GITHUB_TOKEN tag push does not start a second workflow. Package in this same run.
 name: Package and release
 
 on:
   push:
-    tags:
-      - 'v*'
+    tags: ['v*']
+  workflow_run:
+    workflows: [Tests]
+    types: [completed]
+    branches: [main]
 
 permissions:
-  contents: write   # lets the packager create the GitHub release
+  contents: read
+
+concurrency:
+  group: release-${{ github.repository }}
+  cancel-in-progress: false
 
 jobs:
   test:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -21,21 +27,64 @@ jobs:
         with:
           luaVersion: "5.1.5"
       - uses: leafo/gh-actions-luarocks@v6.1.1
-      - name: Install luacheck
-        run: luarocks install luacheck
+      - name: Install test dependencies
+        run: luarocks install luacheck && sudo apt-get install -y ripgrep
       - name: Syntax, lint, mock-client tests
         run: sh tests/run.sh
 
   release:
     needs: test
+    if: >-
+      ${{ always() && ((github.event_name == 'push' && needs.test.result == 'success') ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)) }}
     runs-on: ubuntu-latest
-    env:
-      CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-      WAGO_API_TOKEN: ${{ secrets.WAGO_API_TOKEN }}
-      GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}   # packager@v2 reads GITHUB_OAUTH
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0   # full history for the changelog
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+      - name: Check stable version and create immutable release tag
+        id: version
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          echo "publish=false" >> "$GITHUB_OUTPUT"
+          if [[ "$EVENT" == push ]]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch origin main --tags
+          if [[ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]]; then
+            echo "A newer default-branch commit exists; skipping."
+            exit 0
+          fi
+          version=$(sed -n 's/^## Version: //p' PriceLog.toc | tr -d '\r')
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "Not a stable numeric version"; exit 0; }
+          tag="v$version"
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            echo "Version already tagged; no automatic republish."
+            exit 0
+          fi
+          latest=$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
+          if [[ -n "$latest" && "$(printf '%s\n%s\n' "$latest" "$tag" | sort -V | tail -1)" != "$tag" ]]; then
+            echo "Refusing to publish an older version."
+            exit 1
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git tag -a "$tag" -m "Release $tag" HEAD
+          git push origin "refs/tags/$tag"
+          echo "publish=true" >> "$GITHUB_OUTPUT"
       - name: Package and upload
+        if: steps.version.outputs.publish == 'true'
         uses: BigWigsMods/packager@v2
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          WAGO_API_TOKEN: ${{ secrets.WAGO_API_TOKEN }}
+          GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
