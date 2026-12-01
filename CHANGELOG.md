@@ -1,9 +1,11 @@
 # Changelog
 
 ## 0.4.0
+- New auction observations are separated into faction, neutral and unidentified markets. Neutral and unidentified observations do not overwrite faction prices.
+- Closing the auction house cancels queued scan results. Market detection uses location heuristics; older faction records can contain mixed observations and are retained.
 - Adds a read-only MarketSnapshot API and shared-hub provider for companion addons, with observation count, minimum, maximum, median, age and listed quantity.
 - Excludes future and out-of-window observations; these are asking prices, not completed sales.
-- Known limitation: neutral-AH scans are still recorded under the faction key; do not use mixed-market history as faction-only evidence.
+- Legacy history may include neutral-AH observations under the faction key; those records cannot be retrospectively classified.
 
 ## 0.3.2
 - Quieter: the first-login welcome is one line instead of three.
