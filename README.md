@@ -2,6 +2,8 @@
 
 # Price Log (WoW: Forever) v0.4.0
 
+Use `/pricelog market` to inspect market classification and `/pricelog here faction|neutral|unknown|auto` to correct it. `/pricelog export neutral` or `export unknown` exports isolated history. Legacy observations remain saved and may mix markets.
+
 [![MasterRed](https://img.shields.io/badge/MasterRed-Play%20smarter%20%7C%20Know%20more-DB353A?labelColor=141416)](https://github.com/masterred92) ![Independent developer](https://img.shields.io/badge/Independent-Developer-E7E7EA?labelColor=141416)
 
 **Build a history of auction house prices from your own scans and searches.**
