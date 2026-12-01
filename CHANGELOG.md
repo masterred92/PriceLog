@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0
+- Adds a read-only MarketSnapshot API and shared-hub provider for companion addons, with observation count, minimum, maximum, median, age and listed quantity.
+- Excludes future and out-of-window observations; these are asking prices, not completed sales.
+- Known limitation: neutral-AH scans are still recorded under the faction key; do not use mixed-market history as faction-only evidence.
+
 ## 0.3.2
 - Quieter: the first-login welcome is one line instead of three.
 
