@@ -61,12 +61,21 @@ function PL.Median(list)
   return (s[n / 2] + s[n / 2 + 1]) / 2
 end
 
+local function positive(v)
+  v = C.SafeNumber(v)
+  if v and v > 0 and v < math.huge then return v end
+end
+
 -- point = { t, min (lowest unit buyout, copper), median (unit), qty, src }
 function PL.Record(itemID, name, minP, medianP, qty, src, now, target, kind)
   target = target or realm
   if not target then return end
-  if type(itemID) ~= "number" or type(minP) ~= "number" or minP <= 0 then return end
-  now = now or C.Now()
+  itemID, minP = positive(itemID), positive(minP)
+  if not itemID or itemID ~= math.floor(itemID) or not minP then return end
+  now = positive(now or C.Now())
+  if not now then return end
+  medianP = positive(medianP) or minP
+  qty = positive(qty) or 0
   local it = target.items[itemID]
   if not it then it = { pts = {} }; target.items[itemID] = it end
   if name and name ~= "" then it.name = name end
@@ -80,7 +89,10 @@ function PL.Record(itemID, name, minP, medianP, qty, src, now, target, kind)
   local cutoff = now - settings.keepDays * 86400
   while #it.pts > settings.maxPoints or (#it.pts > 1 and it.pts[1].t < cutoff) do table.remove(it.pts, 1) end
   local l = it.pts[#it.pts]
-  target.latest[itemID] = { p = l.min, t = l.t, n = l.qty, market = l.market }
+  local previous = target.latest[itemID]
+  if not previous or l.t >= previous.t then
+    target.latest[itemID] = { p = l.min, t = l.t, n = l.qty, market = l.market }
+  end
 end
 
 -- Price-source plugins: getPrice(itemID) -> copper|nil, optional onScan(summary).
@@ -114,6 +126,48 @@ function PL.GetLatest(itemID)
   return nil
 end
 
+-- Strict consumers can request a classified, recent observation without any fallback.
+-- The compatibility API above remains available to older addons.
+function PL.GetTrustedPrice(itemID, kind, maxAge, now)
+  kind = kind or "faction"
+  if kind ~= "faction" and kind ~= "neutral" then return nil end
+  itemID, now = positive(itemID), positive(now or C.Now())
+  maxAge = positive(maxAge or 3 * 86400)
+  if not (db and itemID and now and maxAge) then return nil end
+  local target = db.realms[marketKey(kind)]
+  local r = target and target.latest[itemID]
+  if not r or r.market ~= kind then return nil end
+  local p, t = positive(r.p), positive(r.t)
+  if not (p and t and t <= now and now - t <= maxAge) then return nil end
+  return { p = p, t = t, market = kind, n = r.n, source = "PriceLog", ageSeconds = now - t }
+end
+
+-- Watch targets are read-only assessments of asking prices, not automatic purchase or scan requests.
+function PL.SetWatch(itemID, target)
+  itemID, target = positive(itemID), positive(target)
+  if not db or not itemID or itemID ~= math.floor(itemID) or not target or target ~= math.floor(target) then return false end
+  db.watches = db.watches or {}
+  local key = C.RealmFaction()
+  db.watches[key] = db.watches[key] or {}
+  local watches = db.watches[key]
+  local count = 0
+  for _ in pairs(watches) do count = count + 1 end
+  if not watches[itemID] and count >= 100 then return false end
+  watches[itemID] = target
+  return true
+end
+
+function PL.WatchRows(now)
+  local rows = {}
+  local watches = db and db.watches and db.watches[C.RealmFaction()] or {}
+  for id, target in pairs(watches) do
+    local r = PL.GetTrustedPrice(id, "faction", 3 * 86400, now)
+    rows[#rows + 1] = { id = id, target = target, price = r and r.p, reached = r and r.p <= target or false }
+  end
+  table.sort(rows, function(a, b) if a.reached ~= b.reached then return a.reached end return a.id < b.id end)
+  return rows
+end
+
 -- How big the log is: items, points and a rough SavedVariables size (about 40 bytes per point).
 function PL.Size()
   local items, points = 0, 0
@@ -128,10 +182,15 @@ function PL.Trend(itemID, now)
   local it = realm and realm.items[itemID]
   if not it or #it.pts < 3 then return "NOT ENOUGH DATA" end
   now = now or C.Now()
-  local latest, prev = it.pts[#it.pts], {}
-  for i = 1, #it.pts - 1 do
-    if now - it.pts[i].t <= 7 * 86400 then prev[#prev + 1] = it.pts[i].min end
+  local points, prev = {}, {}
+  for _, p in ipairs(it.pts) do
+    local t, price = positive(p.t), positive(p.min)
+    if t and price and t <= now and now - t <= 7 * 86400 then points[#points + 1] = p end
   end
+  table.sort(points, function(a, b) return a.t < b.t end)
+  local latest = points[#points]
+  if not latest then return "NOT ENOUGH DATA" end
+  for i = 1, #points - 1 do prev[#prev + 1] = points[i].min end
   if #prev < 2 then return "NOT ENOUGH DATA" end
   local med = PL.Median(prev)
   local change = (latest.min - med) / med
@@ -156,7 +215,7 @@ function PL.MarketSnapshot(itemID, days, now, kind)
   local legacy = 0
   for _, p in ipairs(it.pts) do
     local t, price = C.SafeNumber(p.t), C.SafeNumber(p.min)
-    if t and price and price > 0 and t >= cutoff and t <= now then
+    if t and price and price > 0 and price < math.huge and t >= cutoff and t <= now then
       prices[#prices + 1] = price
       if not p.market then legacy = legacy + 1 end
       first = first and math.min(first, t) or t
@@ -387,6 +446,25 @@ SlashCmdList.KENNYPRICELOG = function(msg)
     local l = realm.latest[id]
     Core.Print(("%d: %s%s"):format(id, label, med and (" (latest %s vs 7-day median %s, %+.0f%%)"):format(
       C.Money(l.p), C.Money(med), change * 100) or ""))
+  elseif cmd == "watch" then
+    local action, rest2 = rest:match("^(%S*)%s*(.-)$")
+    if action == "add" then
+      local id, target = rest2:match("^(%d+)%s+(%d+)$")
+      if PL.SetWatch(tonumber(id), tonumber(target)) then Core.Print("watch target saved.")
+      else Core.Print("usage: /pricelog watch add <itemID> <target copper> (max 100)") end
+    elseif action == "remove" then
+      local watches = db.watches and db.watches[C.RealmFaction()]
+      local id = tonumber(rest2)
+      if watches and id then watches[id] = nil; Core.Print("watch removed.") end
+    else
+      local rows = PL.WatchRows()
+      local lines = {}
+      for _, r in ipairs(rows) do
+        lines[#lines+1] = ("%s: %s / target %s%s"):format(C.GetItemName(r.id) or tostring(r.id),
+          r.price and C.Money(r.price) or "no recent classified price", C.Money(r.target), r.reached and " (target reached)" or "")
+      end
+      Core.ShowText("Watchlist", "Faction asking prices; no automatic purchases", table.concat(lines, "\n"))
+    end
   elseif cmd == "stats" then
     local n, o = 0, 0
     for _, it in pairs(realm.items) do n = n + 1; o = o + #it.pts end
@@ -404,6 +482,6 @@ SlashCmdList.KENNYPRICELOG = function(msg)
   elseif cmd == "wipe" and rest == "confirm" then
     db.realms[C.RealmFaction()] = nil; realm = realmData(); Core.Print("log wiped for " .. C.RealmFaction() .. ".")
   else
-    Core.Print("/pricelog scan | here faction|neutral|unknown|auto | market | export [market] [days] [itemID] | trend <itemID> | stats | plugins | debug | report | wipe confirm")
+    Core.Print("/pricelog scan | here faction|neutral|unknown|auto | market | export [market] [days] [itemID] | trend <itemID> | watch add/remove/list | stats | plugins | debug | report | wipe confirm")
   end
 end
