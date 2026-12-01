@@ -16,17 +16,24 @@ local neutralZones = { ["Booty Bay"] = true, Gadgetzan = true, Everlook = true,
   Tanaris = true, Winterspring = true, ["Stranglethorn Vale"] = true, ["The Cape of Stranglethorn"] = true }
 local factionZones = { Stormwind = true, ["Stormwind City"] = true, Ironforge = true, Darnassus = true,
   Orgrimmar = true, ThunderBluff = true, ["Thunder Bluff"] = true, Undercity = true, ["Elwynn Forest"] = true }
-local function detectMarket()
+local function locationKey()
   local zone = C.GetZone()
   local subzone = GetSubZoneText and C.Safe(GetSubZoneText())
   if type(zone) ~= "string" then zone = "" end
   if type(subzone) ~= "string" then subzone = "" end
+  return zone .. "/" .. subzone, zone, subzone
+end
+local function detectMarket()
+  local key, zone, subzone = locationKey()
+  local override = db and db.marketOverrides and db.marketOverrides[key]
+  if override == "faction" or override == "neutral" or override == "unknown" then return override end
   if neutralZones[zone] or neutralZones[subzone] then return "neutral" end
   if factionZones[zone] then return "faction" end
   return "unknown"
 end
 local PL = {}
 KennyPriceLog = PL
+function PL.CurrentMarket() return ahOpen and market or nil end
 
 local migrations = {} -- schema 1 is the first release; future changes add [2] = function(db) ... end
 
@@ -55,7 +62,7 @@ function PL.Median(list)
 end
 
 -- point = { t, min (lowest unit buyout, copper), median (unit), qty, src }
-function PL.Record(itemID, name, minP, medianP, qty, src, now, target)
+function PL.Record(itemID, name, minP, medianP, qty, src, now, target, kind)
   target = target or realm
   if not target then return end
   if type(itemID) ~= "number" or type(minP) ~= "number" or minP <= 0 then return end
@@ -64,16 +71,16 @@ function PL.Record(itemID, name, minP, medianP, qty, src, now, target)
   if not it then it = { pts = {} }; target.items[itemID] = it end
   if name and name ~= "" then it.name = name end
   local last = it.pts[#it.pts]
-  if src ~= "scan" and last and now - last.t < settings.dedupSeconds then
+  if src ~= "scan" and last and last.market == kind and now >= last.t and now - last.t < settings.dedupSeconds then
     if minP < last.min then last.min = minP end
     if (qty or 0) > (last.qty or 0) then last.qty = qty end
   else
-    it.pts[#it.pts + 1] = { t = now, min = minP, median = medianP or minP, qty = qty or 0, src = src }
+    it.pts[#it.pts + 1] = { t = now, min = minP, median = medianP or minP, qty = qty or 0, src = src, market = kind }
   end
   local cutoff = now - settings.keepDays * 86400
   while #it.pts > settings.maxPoints or (#it.pts > 1 and it.pts[1].t < cutoff) do table.remove(it.pts, 1) end
   local l = it.pts[#it.pts]
-  target.latest[itemID] = { p = l.min, t = l.t, n = l.qty }
+  target.latest[itemID] = { p = l.min, t = l.t, n = l.qty, market = l.market }
 end
 
 -- Price-source plugins: getPrice(itemID) -> copper|nil, optional onScan(summary).
@@ -92,7 +99,7 @@ end
 function PL.GetLatest(itemID)
   if not realm then return nil end
   local l = realm.latest[itemID]
-  if l then return l end
+  if l then return { p = l.p, t = l.t, n = l.n, market = l.market or "legacy" } end
   for _, p in ipairs(sources.list) do
     local price = C.SafeNumber(sources.Call(p, "getPrice", itemID))
     if price and price > 0 then return { p = price, t = 0, n = 0, source = p.spec.id } end
@@ -146,10 +153,12 @@ function PL.MarketSnapshot(itemID, days, now, kind)
   now = C.SafeNumber(now) or C.Now()
   local cutoff = now - days * 86400
   local prices, first, last, latest, lo, hi = {}, nil, nil, nil, nil, nil
+  local legacy = 0
   for _, p in ipairs(it.pts) do
     local t, price = C.SafeNumber(p.t), C.SafeNumber(p.min)
     if t and price and price > 0 and t >= cutoff and t <= now then
       prices[#prices + 1] = price
+      if not p.market then legacy = legacy + 1 end
       first = first and math.min(first, t) or t
       lo = lo and math.min(lo, price) or price
       hi = hi and math.max(hi, price) or price
@@ -160,7 +169,7 @@ function PL.MarketSnapshot(itemID, days, now, kind)
   local med = PL.Median(prices)
   local qty = C.SafeNumber(latest.qty)
   if qty and qty < 0 then qty = nil end
-  return { itemID = itemID, realm = C.RealmFaction(), market = kind or "faction", days = days, observations = #prices,
+  return { itemID = itemID, realm = C.RealmFaction(), market = kind or "faction", days = days, observations = #prices, legacyObservations = legacy,
     firstAt = first, latestAt = last, ageSeconds = now - last, spanSeconds = last - first,
     min = lo, max = hi, median = med, latest = C.SafeNumber(latest.min),
     listedQuantity = qty, source = latest.src, rangeRatio = (hi - lo) / med }
@@ -172,15 +181,16 @@ local function csvField(s)
   return s
 end
 
-function PL.BuildCSV(days, onlyItem, now, maxRows)
+function PL.BuildCSV(days, onlyItem, now, maxRows, kind)
+  local target = db and db.realms[marketKey(kind)]
   now, maxRows = now or C.Now(), maxRows or 20000
   local cutoff = days and (now - days * 86400) or 0
   local rows, ids = { "itemID,name,date,min_buyout_copper,median_copper,quantity,source" }, {}
-  for id in pairs(realm.items) do if not onlyItem or id == onlyItem then ids[#ids + 1] = id end end
+  for id in pairs(target and target.items or {}) do if not onlyItem or id == onlyItem then ids[#ids + 1] = id end end
   table.sort(ids)
   local truncated = false
   for _, id in ipairs(ids) do
-    local it = realm.items[id]
+    local it = target.items[id]
     for _, o in ipairs(it.pts) do
       if o.t >= cutoff then
         if #rows > maxRows then truncated = true break end
@@ -206,7 +216,7 @@ function PL.ProcessReplicate()
   local function finish()
     local k, summary = 0, {}
     for id, a in pairs(acc) do
-      PL.Record(id, a.name, a.min, PL.Median(a.units), a.qty, "scan", now, target)
+      PL.Record(id, a.name, a.min, PL.Median(a.units), a.qty, "scan", now, target, market)
       summary[id] = a.min
       k = k + 1
     end
@@ -242,7 +252,7 @@ end
 local function OnBrowse()
   local target = realmData(market)
   for _, r in ipairs(C.AHBrowse()) do
-    PL.Record(r.itemID, C.GetItemName(r.itemID), r.price, nil, r.quantity, "browse", nil, target)
+    PL.Record(r.itemID, C.GetItemName(r.itemID), r.price, nil, r.quantity, "browse", nil, target, market)
   end
 end
 
@@ -257,7 +267,7 @@ local function OnCommodity(itemID)
     qty = qty + r.quantity
     prices[#prices + 1] = r.price
   end
-  PL.Record(itemID, C.GetItemName(itemID), minP, PL.Median(prices), qty, "search", nil, realmData(market))
+  PL.Record(itemID, C.GetItemName(itemID), minP, PL.Median(prices), qty, "search", nil, realmData(market), market)
 end
 
 local f = CreateFrame("Frame")
@@ -354,10 +364,21 @@ SlashCmdList.KENNYPRICELOG = function(msg)
     if not mine then Core.Print(("%s %s; %s %d min. %s"):format(L["a full scan was already started by"], by or "?", L["next one in"], math.ceil(left / 60), L["Its results are recorded here too."])) return end
     C.AHReplicate()
     Core.Print("full scan requested. Stay at the AH until it reports.")
+  elseif cmd == "here" then
+    if not ahOpen or C.InCombat() then Core.Print("open the AH out of combat first.") return end
+    if rest ~= "faction" and rest ~= "neutral" and rest ~= "unknown" and rest ~= "auto" then Core.Print("usage: /pricelog here faction|neutral|unknown|auto") return end
+    db.marketOverrides = db.marketOverrides or {}
+    db.marketOverrides[locationKey()] = rest ~= "auto" and rest or nil
+    market = detectMarket(); scanToken = scanToken + 1
+    Core.Print("future observations here: " .. market .. "; old observations unchanged.")
+  elseif cmd == "market" then
+    Core.Print("current AH: " .. (PL.CurrentMarket() or "closed") .. "; classification uses location and your overrides.")
   elseif cmd == "export" then
-    local days, item = parseArgs(rest)
-    local text, rows, truncated = PL.BuildCSV(days, item)
-    Core.ShowText("Export", ("PriceLog CSV: %d rows%s. Ctrl+C to copy."):format(rows,
+    local first, remainder = rest:match("^(%S+)%s*(.*)$")
+    local kind = (first == "faction" or first == "neutral" or first == "unknown") and first or nil
+    local days, item = parseArgs(kind and remainder or rest)
+    local text, rows, truncated = PL.BuildCSV(days, item, nil, nil, kind)
+    Core.ShowText("Export", ("PriceLog %s CSV: %d rows%s. Ctrl+C to copy."):format(kind or "faction", rows,
       truncated and " (truncated: narrow it with days or an itemID)" or ""), text)
   elseif cmd == "trend" then
     local _, id = parseArgs("0 " .. rest)
@@ -383,6 +404,6 @@ SlashCmdList.KENNYPRICELOG = function(msg)
   elseif cmd == "wipe" and rest == "confirm" then
     db.realms[C.RealmFaction()] = nil; realm = realmData(); Core.Print("log wiped for " .. C.RealmFaction() .. ".")
   else
-    Core.Print("/pricelog scan | export [days] [itemID] | trend <itemID> | stats | plugins | debug | report | wipe confirm")
+    Core.Print("/pricelog scan | here faction|neutral|unknown|auto | market | export [market] [days] [itemID] | trend <itemID> | stats | plugins | debug | report | wipe confirm")
   end
 end
