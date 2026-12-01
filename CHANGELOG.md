@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.4.0
+- New market observations carry provenance. Legacy observations are retained and explicitly counted as unclassified.
+- `/pricelog here faction|neutral|unknown|auto` overrides the location guess for future observations only. `/pricelog market` shows the active classification; `/pricelog export [market] [days] [itemID]` exports the selected market.
 - New auction observations are separated into faction, neutral and unidentified markets. Neutral and unidentified observations do not overwrite faction prices.
 - Closing the auction house cancels queued scan results. Market detection uses location heuristics; older faction records can contain mixed observations and are retained.
 - Adds a read-only MarketSnapshot API and shared-hub provider for companion addons, with observation count, minimum, maximum, median, age and listed quantity.
