@@ -19,6 +19,8 @@ local factionZones = { Stormwind = true, ["Stormwind City"] = true, Ironforge = 
 local function detectMarket()
   local zone = C.GetZone()
   local subzone = GetSubZoneText and C.Safe(GetSubZoneText())
+  if type(zone) ~= "string" then zone = "" end
+  if type(subzone) ~= "string" then subzone = "" end
   if neutralZones[zone] or neutralZones[subzone] then return "neutral" end
   if factionZones[zone] then return "faction" end
   return "unknown"
@@ -28,10 +30,15 @@ KennyPriceLog = PL
 
 local migrations = {} -- schema 1 is the first release; future changes add [2] = function(db) ... end
 
-local function realmData(kind)
+local function marketKey(kind)
   local key = C.RealmFaction()
   if kind == "neutral" then key = key .. ":neutral" end
   if kind == "unknown" then key = key .. ":unknown" end
+  return key
+end
+
+local function realmData(kind)
+  local key = marketKey(kind)
   local r = db.realms[key]
   if not r then r = { items = {}, latest = {}, lastScan = 0, scans = 0 }; db.realms[key] = r end
   return r
@@ -49,11 +56,12 @@ end
 
 -- point = { t, min (lowest unit buyout, copper), median (unit), qty, src }
 function PL.Record(itemID, name, minP, medianP, qty, src, now, target)
-  local realm = target or realm
+  target = target or realm
+  if not target then return end
   if type(itemID) ~= "number" or type(minP) ~= "number" or minP <= 0 then return end
   now = now or C.Now()
-  local it = realm.items[itemID]
-  if not it then it = { pts = {} }; realm.items[itemID] = it end
+  local it = target.items[itemID]
+  if not it then it = { pts = {} }; target.items[itemID] = it end
   if name and name ~= "" then it.name = name end
   local last = it.pts[#it.pts]
   if src ~= "scan" and last and now - last.t < settings.dedupSeconds then
@@ -65,7 +73,7 @@ function PL.Record(itemID, name, minP, medianP, qty, src, now, target)
   local cutoff = now - settings.keepDays * 86400
   while #it.pts > settings.maxPoints or (#it.pts > 1 and it.pts[1].t < cutoff) do table.remove(it.pts, 1) end
   local l = it.pts[#it.pts]
-  realm.latest[itemID] = { p = l.min, t = l.t, n = l.qty }
+  target.latest[itemID] = { p = l.min, t = l.t, n = l.qty }
 end
 
 -- Price-source plugins: getPrice(itemID) -> copper|nil, optional onScan(summary).
@@ -129,10 +137,10 @@ end
 -- All observations belong to the active realm/faction. Returned tables are new.
 function PL.MarketSnapshot(itemID, days, now, kind)
   if kind ~= nil and kind ~= "faction" and kind ~= "neutral" and kind ~= "unknown" then return nil end
-  local realm = db and realmData(kind)
+  local target = db and db.realms[marketKey(kind)]
   itemID = C.SafeNumber(itemID)
   if not itemID then return nil end
-  local it = realm and realm.items[itemID]
+  local it = target and target.items[itemID]
   if not it then return nil end
   days = math.max(1, math.min(90, C.SafeNumber(days) or 7))
   now = C.SafeNumber(now) or C.Now()
@@ -232,8 +240,9 @@ function PL.ProcessReplicate()
 end
 
 local function OnBrowse()
+  local target = realmData(market)
   for _, r in ipairs(C.AHBrowse()) do
-    PL.Record(r.itemID, C.GetItemName(r.itemID), r.price, nil, r.quantity, "browse", nil, realmData(market))
+    PL.Record(r.itemID, C.GetItemName(r.itemID), r.price, nil, r.quantity, "browse", nil, target)
   end
 end
 
@@ -284,7 +293,7 @@ f:SetScript("OnEvent", function(_, event, arg1)
     -- Also captures a full scan started from MatTooltip, so one scan feeds every addon.
     scanToken = scanToken + 1
     local token = scanToken
-    C_Timer.After(2, function() if token == scanToken then PL.ProcessReplicate() end end)
+    C_Timer.After(2, function() if ahOpen and token == scanToken then PL.ProcessReplicate() end end)
   elseif not ahOpen or C.InCombat() then return
   elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" then Core.SafeCall("browse", OnBrowse)
   elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" then Core.SafeCall("commodity", OnCommodity, arg1)
