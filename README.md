@@ -1,6 +1,6 @@
 <p align="center"><img src="media/logo.png" alt="PriceLog logo" width="200"></p>
 
-# Price Log (WoW: Forever) v0.3.2
+# Price Log (WoW: Forever) v0.4.0
 
 [![MasterRed](https://img.shields.io/badge/MasterRed-Play%20smarter%20%7C%20Know%20more-DB353A?labelColor=141416)](https://github.com/masterred92) ![Independent developer](https://img.shields.io/badge/Independent-Developer-E7E7EA?labelColor=141416)
 
@@ -29,8 +29,10 @@ WoW addons can't write files, so there are two ways to get the data out:
 **Extras**
 - **LDB display:** with Titan Panel, ChocolateBar, Bazooka or another LibDataBroker display, Price Log shows how many prices are logged and when your last full scan was. Left-click prints stats, right-click opens the CSV export.
 
+**Market observations:** compatible companions can query the read-only `MarketSnapshot` API. Observations are asking prices, not sales. Neutral AH history is not yet isolated from faction history.
+
 ## Download
-- **CurseForge:** https://www.curseforge.com/wow/addons/pricelog. Author: [MasterRed92](https://www.curseforge.com/members/masterred92/projects).
+- **CurseForge:** https://www.curseforge.com/wow/addons/pricelog. Author: [MasterRed92](https://www.curseforge.com/members/masterred/projects).
 - **Wago Addons:** https://addons.wago.io/addons/pricelog.
 - **GitHub:** [Releases](https://github.com/masterred92/PriceLog/releases) · [Issues](https://github.com/masterred92/PriceLog/issues)
 - **Companion addons** (optional, they share AH scans): [NeutralFlip](https://github.com/masterred92/NeutralFlip) · [MatTooltip](https://github.com/masterred92/MatTooltip) · [GoldPerSpot](https://github.com/masterred92/GoldPerSpot) · [Dwarf Explorer's Bible](https://www.curseforge.com/wow/addons/dwarf-explorers-bible)
