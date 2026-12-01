@@ -111,4 +111,23 @@ check(PL.MarketSnapshot(123456, 7, stamp) == nil, "missing data remains unknown"
 check(PL.MarketSnapshot(98765, 7, stamp + 100 * 86400) == nil, "expired observations not used")
 local shared = KennyAddonsHub.Ask("market_snapshot", 2318)
 check(shared and shared.itemID == 2318, "market snapshot available to companion addons")
+-- Market separation: shared faction prices stay unchanged while visiting neutral or unknown AHs.
+W.fire("AUCTION_HOUSE_CLOSED")
+W.zone = "Tanaris"; W.fire("AUCTION_HOUSE_SHOW")
+W.now = W.now + 3600
+W.browse = { { itemKey = { itemID = 2318 }, minPrice = 999, totalQuantity = 2 } }
+W.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+check(PL.GetLatest(2318).p == 20, "neutral price never replaces faction price")
+local neutral = PL.MarketSnapshot(2318, 7, W.now, "neutral")
+check(neutral and neutral.latest == 999 and neutral.market == "neutral", "neutral observations isolated")
+W.fire("AUCTION_HOUSE_CLOSED")
+W.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+check(PL.MarketSnapshot(2318, 7, W.now, "neutral").observations == 1, "closed AH ignored")
+W.zone = "Unclassified"; W.fire("AUCTION_HOUSE_SHOW")
+W.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+check(PL.MarketSnapshot(2318, 7, W.now, "unknown").latest == 999, "unknown market isolated")
+check(PL.GetLatest(2318).p == 20, "unknown never contaminates faction price")
+W.fire("AUCTION_HOUSE_CLOSED"); W.zone = "Elwynn Forest"; W.fire("AUCTION_HOUSE_SHOW")
+W.fire("REPLICATE_ITEM_LIST_UPDATE"); W.fire("AUCTION_HOUSE_CLOSED"); W.runTimers()
+check(PL.GetLatest(2318).p == 20, "delayed scan after close ignored")
 W.done("PriceLog")

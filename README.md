@@ -29,7 +29,7 @@ WoW addons can't write files, so there are two ways to get the data out:
 **Extras**
 - **LDB display:** with Titan Panel, ChocolateBar, Bazooka or another LibDataBroker display, Price Log shows how many prices are logged and when your last full scan was. Left-click prints stats, right-click opens the CSV export.
 
-**Market observations:** compatible companions can query the read-only `MarketSnapshot` API. Observations are asking prices, not sales. Neutral AH history is not yet isolated from faction history.
+**Market observations:** compatible companions can query the read-only `MarketSnapshot` API. Observations are asking prices, not sales. New neutral and unidentified AH observations are isolated from faction history; older records may still contain mixed-market observations.
 
 ## Download
 - **CurseForge:** https://www.curseforge.com/wow/addons/pricelog. Author: [MasterRed92](https://www.curseforge.com/members/masterred/projects).

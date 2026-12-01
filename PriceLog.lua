@@ -11,13 +11,34 @@ local SCAN_COOLDOWN = 15 * 60 -- ReplicateItems is limited to about once per 15 
 local DEFAULTS = { maxPoints = 200, keepDays = 90, dedupSeconds = 60, trendBand = 0.10 }
 
 local db, settings, realm
+local ahOpen, scanToken, market = false, 0, nil
+local neutralZones = { ["Booty Bay"] = true, Gadgetzan = true, Everlook = true,
+  Tanaris = true, Winterspring = true, ["Stranglethorn Vale"] = true, ["The Cape of Stranglethorn"] = true }
+local factionZones = { Stormwind = true, ["Stormwind City"] = true, Ironforge = true, Darnassus = true,
+  Orgrimmar = true, ThunderBluff = true, ["Thunder Bluff"] = true, Undercity = true, ["Elwynn Forest"] = true }
+local function detectMarket()
+  local zone = C.GetZone()
+  local subzone = GetSubZoneText and C.Safe(GetSubZoneText())
+  if type(zone) ~= "string" then zone = "" end
+  if type(subzone) ~= "string" then subzone = "" end
+  if neutralZones[zone] or neutralZones[subzone] then return "neutral" end
+  if factionZones[zone] then return "faction" end
+  return "unknown"
+end
 local PL = {}
 KennyPriceLog = PL
 
 local migrations = {} -- schema 1 is the first release; future changes add [2] = function(db) ... end
 
-local function realmData()
+local function marketKey(kind)
   local key = C.RealmFaction()
+  if kind == "neutral" then key = key .. ":neutral" end
+  if kind == "unknown" then key = key .. ":unknown" end
+  return key
+end
+
+local function realmData(kind)
+  local key = marketKey(kind)
   local r = db.realms[key]
   if not r then r = { items = {}, latest = {}, lastScan = 0, scans = 0 }; db.realms[key] = r end
   return r
@@ -34,11 +55,13 @@ function PL.Median(list)
 end
 
 -- point = { t, min (lowest unit buyout, copper), median (unit), qty, src }
-function PL.Record(itemID, name, minP, medianP, qty, src, now)
+function PL.Record(itemID, name, minP, medianP, qty, src, now, target)
+  target = target or realm
+  if not target then return end
   if type(itemID) ~= "number" or type(minP) ~= "number" or minP <= 0 then return end
   now = now or C.Now()
-  local it = realm.items[itemID]
-  if not it then it = { pts = {} }; realm.items[itemID] = it end
+  local it = target.items[itemID]
+  if not it then it = { pts = {} }; target.items[itemID] = it end
   if name and name ~= "" then it.name = name end
   local last = it.pts[#it.pts]
   if src ~= "scan" and last and now - last.t < settings.dedupSeconds then
@@ -50,7 +73,7 @@ function PL.Record(itemID, name, minP, medianP, qty, src, now)
   local cutoff = now - settings.keepDays * 86400
   while #it.pts > settings.maxPoints or (#it.pts > 1 and it.pts[1].t < cutoff) do table.remove(it.pts, 1) end
   local l = it.pts[#it.pts]
-  realm.latest[itemID] = { p = l.min, t = l.t, n = l.qty }
+  target.latest[itemID] = { p = l.min, t = l.t, n = l.qty }
 end
 
 -- Price-source plugins: getPrice(itemID) -> copper|nil, optional onScan(summary).
@@ -112,10 +135,12 @@ end
 -- Read-only market observations for companion addons. These are asking prices and
 -- listed quantities, not completed sales, demand or sell-through probabilities.
 -- All observations belong to the active realm/faction. Returned tables are new.
-function PL.MarketSnapshot(itemID, days, now)
+function PL.MarketSnapshot(itemID, days, now, kind)
+  if kind ~= nil and kind ~= "faction" and kind ~= "neutral" and kind ~= "unknown" then return nil end
+  local target = db and db.realms[marketKey(kind)]
   itemID = C.SafeNumber(itemID)
   if not itemID then return nil end
-  local it = realm and realm.items[itemID]
+  local it = target and target.items[itemID]
   if not it then return nil end
   days = math.max(1, math.min(90, C.SafeNumber(days) or 7))
   now = C.SafeNumber(now) or C.Now()
@@ -135,7 +160,7 @@ function PL.MarketSnapshot(itemID, days, now)
   local med = PL.Median(prices)
   local qty = C.SafeNumber(latest.qty)
   if qty and qty < 0 then qty = nil end
-  return { itemID = itemID, realm = C.RealmFaction(), days = days, observations = #prices,
+  return { itemID = itemID, realm = C.RealmFaction(), market = kind or "faction", days = days, observations = #prices,
     firstAt = first, latestAt = last, ageSeconds = now - last, spanSeconds = last - first,
     min = lo, max = hi, median = med, latest = C.SafeNumber(latest.min),
     listedQuantity = qty, source = latest.src, rangeRatio = (hi - lo) / med }
@@ -171,7 +196,9 @@ end
 -- Full scan: lowest + median unit buyout and total quantity per item; chunked; waits out combat.
 local processing = false
 function PL.ProcessReplicate()
-  if processing then return end
+  if processing or not ahOpen then return end
+  local target, token = realmData(market), scanToken
+  local function valid() return ahOpen and token == scanToken end
   local n = C.AHNumReplicate()
   if n == 0 then return end -- nothing streamed in (e.g. the AH closed): don't count an empty scan
   processing = true
@@ -179,18 +206,19 @@ function PL.ProcessReplicate()
   local function finish()
     local k, summary = 0, {}
     for id, a in pairs(acc) do
-      PL.Record(id, a.name, a.min, PL.Median(a.units), a.qty, "scan", now)
+      PL.Record(id, a.name, a.min, PL.Median(a.units), a.qty, "scan", now, target)
       summary[id] = a.min
       k = k + 1
     end
-    realm.lastScan, realm.scans = now, (realm.scans or 0) + 1
+    target.lastScan, target.scans = now, (target.scans or 0) + 1
     processing = false
     for _, p in ipairs(sources.list) do
-      if type(p.spec.onScan) == "function" then sources.Call(p, "onScan", summary) end
+      if market == "faction" and type(p.spec.onScan) == "function" then sources.Call(p, "onScan", summary) end
     end
     Core.Print("logged " .. k .. " items from the full scan.")
   end
   local function step()
+    if not valid() then processing = false; return end
     if C.InCombat() then C_Timer.After(1, function() if not Core.SafeCall("scan", step) then processing = false end end) return end
     local stop = math.min(i + 500, n)
     while i < stop do
@@ -212,8 +240,9 @@ function PL.ProcessReplicate()
 end
 
 local function OnBrowse()
+  local target = realmData(market)
   for _, r in ipairs(C.AHBrowse()) do
-    PL.Record(r.itemID, C.GetItemName(r.itemID), r.price, nil, r.quantity, "browse")
+    PL.Record(r.itemID, C.GetItemName(r.itemID), r.price, nil, r.quantity, "browse", nil, target)
   end
 end
 
@@ -228,11 +257,10 @@ local function OnCommodity(itemID)
     qty = qty + r.quantity
     prices[#prices + 1] = r.price
   end
-  PL.Record(itemID, C.GetItemName(itemID), minP, PL.Median(prices), qty, "search")
+  PL.Record(itemID, C.GetItemName(itemID), minP, PL.Median(prices), qty, "search", nil, realmData(market))
 end
 
 local f = CreateFrame("Frame")
-local ahOpen, scanToken = false, 0
 f:RegisterEvent("ADDON_LOADED")
 f:RegisterEvent("PLAYER_LOGIN")
 f:RegisterEvent("AUCTION_HOUSE_SHOW")
@@ -256,15 +284,17 @@ f:SetScript("OnEvent", function(_, event, arg1)
     for key, r in pairs(db.realms) do
       if r ~= realm and next(r.items) == nil then db.realms[key] = nil end
     end
-  elseif event == "AUCTION_HOUSE_SHOW" then ahOpen = true; realm = realmData()
-  elseif event == "AUCTION_HOUSE_CLOSED" then ahOpen = false
+  elseif event == "AUCTION_HOUSE_SHOW" then
+    ahOpen = true; scanToken = scanToken + 1; market = detectMarket(); realm = realmData()
+  elseif event == "AUCTION_HOUSE_CLOSED" then
+    ahOpen = false; scanToken = scanToken + 1; market = nil
   elseif event == "REPLICATE_ITEM_LIST_UPDATE" then
     -- Fires repeatedly while item info streams in: process once, 2s after the last update.
     -- Also captures a full scan started from MatTooltip, so one scan feeds every addon.
     scanToken = scanToken + 1
     local token = scanToken
-    C_Timer.After(2, function() if token == scanToken then PL.ProcessReplicate() end end)
-  elseif C.InCombat() then return
+    C_Timer.After(2, function() if ahOpen and token == scanToken then PL.ProcessReplicate() end end)
+  elseif not ahOpen or C.InCombat() then return
   elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" then Core.SafeCall("browse", OnBrowse)
   elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" then Core.SafeCall("commodity", OnCommodity, arg1)
   end
@@ -317,7 +347,7 @@ SlashCmdList.KENNYPRICELOG = function(msg)
   if cmd == "scan" then
     if not ahOpen then Core.Print("open the auction house first.") return end
     if C.InCombat() then Core.Print("not in combat.") return end
-    local wait = SCAN_COOLDOWN - (C.Now() - realm.lastScan)
+    local wait = SCAN_COOLDOWN - (C.Now() - realmData(market).lastScan)
     if wait > 0 then Core.Print(("full scan available in %d min. Your item searches are still logged."):format(math.ceil(wait / 60))) return end
     if not C.AHReady() then Core.Print("AH busy, try again shortly.") return end
     local mine, by, left = ns.Hub.ClaimScan(ADDON)
