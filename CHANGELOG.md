@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1
+- Export all three markets with `/pricelog export all`; combined CSV identifies market bucket and observation provenance, including legacy records.
+- CSV exports are split into copyable pages with next, previous and direct page navigation, without the previous UI-wide 20,000-row cap. Individual-market CSV columns remain unchanged.
+- Full-scan workers restart safely when new auction results arrive. Empty or unusable scans are not counted; requests without results produce a timeout message.
+- Additional faction locations and an explicit warning for unknown markets. Stats and bug reports show per-market counts and last scan/export diagnostics.
+- Existing SavedVariables, price-source APIs, retention settings and publishing workflow are preserved.
+
 ## 0.4.0
 - New market observations carry provenance. Legacy observations are retained and explicitly counted as unclassified.
 - `/pricelog here faction|neutral|unknown|auto` overrides the location guess for future observations only. `/pricelog market` shows the active classification; `/pricelog export [market] [days] [itemID]` exports the selected market.

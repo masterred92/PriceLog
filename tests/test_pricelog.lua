@@ -153,4 +153,67 @@ check(not PL.WatchRows(W.now + 10 * 86400)[1].reached, "expired price never reac
 check(not PL.SetWatch(1, math.huge), "infinite target refused")
 PL.Record(11111, "Invalid", math.huge, nil, 1, "scan", W.now)
 check(PL.GetLatest(11111) == nil, "infinite price refused")
+
+-- 0.4.1: Combined exports retain legacy provenance, all markets, and every row.
+local all, allRows = PL.BuildCSV(nil, 2318, W.now, nil, "all")
+local _, factionRows = PL.BuildCSV(nil, 2318, W.now)
+check(allRows == factionRows + 2 and all:find("market_bucket,observation_market", 1, true), "combined export includes all market buckets")
+check(all:find(",neutral,neutral", 1, true) and all:find(",unknown,unknown", 1, true), "combined export identifies isolated markets")
+local legacyCSV = PL.BuildCSV(nil, 98765, stamp, nil, "all")
+check(legacyCSV:find(",faction,legacy", 1, true), "legacy provenance not relabelled")
+local _, limited, truncated = PL.BuildCSV(nil, nil, W.now, 1, "all")
+check(limited == 1 and truncated, "public CSV cap retained")
+for id = 100000, 107999 do
+  PL.Record(id, "Large export row " .. id, 12345, nil, 2, "scan", W.now)
+end
+local pages, total = PL.BuildExportPages(nil, nil, W.now, "all")
+local counted = 0
+for _, page in ipairs(pages) do
+  counted = counted + page.count
+  check(#page.text <= 24000 and page.count <= 500, "bounded page")
+  check(page.text:match("^itemID,name,date"), "header repeated")
+end
+local _, expected = PL.BuildCSV(nil, nil, W.now, 20000, "all")
+check(counted == total and total == expected and total > 7225, "all rows beyond reported 7225 preserved")
+SlashCmdList.KENNYPRICELOG("export all"); W.runTimers()
+local window = _G["KennyPriceLogExportWindow"]
+check(window.title.text_:find("page 1/", 1, true), "first page displayed")
+local firstPage = window.edit.text_
+SlashCmdList.KENNYPRICELOG("export next")
+check(window.title.text_:find("page 2/", 1, true) and window.edit.text_ ~= firstPage, "next page")
+SlashCmdList.KENNYPRICELOG("export prev")
+check(window.edit.text_ == firstPage, "previous page unchanged")
+SlashCmdList.KENNYPRICELOG("export page " .. #pages)
+check(window.title.text_:find("page " .. #pages .. "/", 1, true), "last page accessible")
+-- Empty and unusable scans do not increment counts.
+W.zone = "Elwynn Forest"; W.fire("AUCTION_HOUSE_SHOW")
+local previousScans = realm.scans
+W.replicate = {}; W.fire("REPLICATE_ITEM_LIST_UPDATE"); W.runTimers()
+check(realm.scans == previousScans, "empty scan not counted")
+W.replicate = { {2318, 1, 0} }; W.fire("REPLICATE_ITEM_LIST_UPDATE"); W.runTimers()
+check(realm.scans == previousScans, "unusable scan not counted")
+-- A late event supersedes a chunked worker; even if the new debounce runs first,
+-- the stale callback cannot cancel the replacement or double-store observations.
+W.replicate = {}
+for i = 1, 1001 do W.replicate[i] = {2318, 1, 20} end
+W.fire("REPLICATE_ITEM_LIST_UPDATE")
+table.remove(W.timers, 1)()
+local stale = table.remove(W.timers, 1)
+W.fire("REPLICATE_ITEM_LIST_UPDATE")
+table.remove(W.timers, 1)()
+stale()
+W.runTimers()
+check(realm.scans == previousScans + 1 and realm.items[2318].pts[#realm.items[2318].pts].qty == 1001, "replacement scan succeeds once")
+-- Closing the AH invalidates an active worker without storing partial data.
+W.fire("REPLICATE_ITEM_LIST_UPDATE")
+table.remove(W.timers, 1)()
+W.fire("AUCTION_HOUSE_CLOSED"); W.runTimers()
+check(realm.scans == previousScans + 1, "active scan cancelled on close")
+W.zone = "Dun Morogh"; W.fire("AUCTION_HOUSE_SHOW")
+check(PL.CurrentMarket() == "faction", "additional faction zone recognized")
+W.fire("AUCTION_HOUSE_CLOSED")
+SlashCmdList.KENNYPRICELOG("report")
+local report = _G["KennyPriceLogReportWindow"].edit.text_
+check(report:find("last scan attempt:", 1, true) and report:find("last export:", 1, true), "report includes scan and export diagnostics")
+
 W.done("PriceLog")

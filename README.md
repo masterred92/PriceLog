@@ -1,6 +1,6 @@
 <p align="center"><img src="media/logo.png" alt="PriceLog logo" width="200"></p>
 
-# Price Log (WoW: Forever) v0.4.0
+# Price Log (WoW: Forever) v0.4.1
 
 Use `/pricelog market` to inspect market classification and `/pricelog here faction|neutral|unknown|auto` to correct it. `/pricelog export neutral` or `export unknown` exports isolated history. Legacy observations remain saved and may mix markets.
 
@@ -25,7 +25,7 @@ Records auction house prices **from your own scans and searches** into SavedVari
 
 ## Export
 WoW addons can't write files, so there are two ways to get the data out:
-1. `/pricelog export [days] [itemID or link]` opens a window with CSV text already selected: press Ctrl+C and paste into a spreadsheet. The columns are `itemID,name,date,min_buyout_copper,median_copper,quantity,source`, with UTC ISO dates. Large logs are capped at 20,000 rows, so narrow by days or item if it says "truncated".
+1. `/pricelog export [all|faction|neutral|unknown] [days] [itemID or link]` opens a CSV page with text selected. Ctrl+C copies it into a spreadsheet. The default is faction; `export all` includes all three markets for the current realm/faction and adds `market_bucket,observation_market` columns (older unclassified records are marked `legacy`). Individual-market columns are `itemID,name,date,min_buyout_copper,median_copper,quantity,source`, with UTC ISO dates. Large exports are built in chunks and split into pages of up to 500 rows (also bounded by text size); `/pricelog export next`, `prev` or `page N` navigates the cached export. Append pages to your spreadsheet, keeping only the first header. Start a new export to refresh the data. For very large logs use the offline path below.
 2. **Offline path:** after you log out or `/reload`, everything is in `World of Warcraft\_forever_\WTF\Account\<ACCOUNT>\SavedVariables\PriceLog.lua` (the `KennyPriceLogDB` table), which a Python script can read next to auctionhouse.fyi data.
 
 **Extras**
@@ -40,7 +40,7 @@ WoW addons can't write files, so there are two ways to get the data out:
 - **Companion addons** (optional, they share AH scans): [NeutralFlip](https://github.com/masterred92/NeutralFlip) · [MatTooltip](https://github.com/masterred92/MatTooltip) · [GoldPerSpot](https://github.com/masterred92/GoldPerSpot) · [Dwarf Explorer's Bible](https://www.curseforge.com/wow/addons/dwarf-explorers-bible)
 
 ## Commands
-`/pricelog scan` · `export [days] [item]` · `trend <item>` · `stats` · `plugins` · `report` · `wipe confirm` (this realm/faction only) · alias `/kpl`
+`/pricelog scan` · `export [all|faction|neutral|unknown] [days] [item]` · `export next/prev/page N` · `trend <item>` · `stats` · `plugins` · `report` · `wipe confirm` (this realm/faction only) · alias `/kpl`
 
 ## Install
 1. Download the addon zip (see Download above) or clone this repo into a folder named `PriceLog`.
@@ -51,7 +51,7 @@ WoW addons can't write files, so there are two ways to get the data out:
 1. PriceLog loads; `/pricelog stats` shows your realm-faction and "never".
 2. At a faction AH, `/pricelog scan`: within a minute or two, "logged N items". A second `scan` right away says how many minutes until the next one.
 3. Search Light Leather in the AH yourself, then run `/pricelog trend Light Leather` (shift-click the link): it reports a point count or trend, with no errors.
-4. `/pricelog export`: the window opens with the text selected; Ctrl+C, paste into a spreadsheet, and the columns line up.
+4. `/pricelog export all`: the window opens with the text selected; Ctrl+C, paste into a spreadsheet, and the columns line up. On a large log, copy the next page using `/pricelog export next`. `/pricelog stats` and `/pricelog report` show separate market and scan/export counts.
 5. `/reload`, then open `WTF\...\SavedVariables\PriceLog.lua`: the data is there.
 6. Scan with MatTooltip's `/mattip scan` instead: PriceLog also logs it.
 7. No lag spike or "script ran too long" error during the scan, even on a full AH. If there is one, report it with `/pricelog report`.
@@ -63,7 +63,7 @@ WoW addons can't write files, so there are two ways to get the data out:
 MIT. Written from scratch; no code copied from other addons.
 
 ## Development
-`tests/run.sh [path-to-wow-ui-source-forever]` runs `luac -p`, luacheck, the mock-client tests and (with a path) the API check against Blizzard's UI source. GitHub Actions runs the same on every push. Releases are packaged by [BigWigsMods/packager](https://github.com/BigWigsMods/packager) only when a `v*` tag is pushed.
+`tests/run.sh [path-to-wow-ui-source-forever]` runs `luac -p`, luacheck, the mock-client tests and (with a path) the API check against Blizzard's UI source. GitHub Actions runs the same on every push. Stable version bumps on `main` are packaged by [BigWigsMods/packager](https://github.com/BigWigsMods/packager) after successful Tests; manual `v*` tags also work.
 
 ## More from MasterRed
 

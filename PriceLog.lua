@@ -15,7 +15,9 @@ local ahOpen, scanToken, market = false, 0, nil
 local neutralZones = { ["Booty Bay"] = true, Gadgetzan = true, Everlook = true,
   Tanaris = true, Winterspring = true, ["Stranglethorn Vale"] = true, ["The Cape of Stranglethorn"] = true }
 local factionZones = { Stormwind = true, ["Stormwind City"] = true, Ironforge = true, Darnassus = true,
-  Orgrimmar = true, ThunderBluff = true, ["Thunder Bluff"] = true, Undercity = true, ["Elwynn Forest"] = true }
+  Orgrimmar = true, ThunderBluff = true, ["Thunder Bluff"] = true, Undercity = true, ["Elwynn Forest"] = true,
+  ["Silvermoon City"] = true, Exodar = true, ["The Exodar"] = true, ["Dun Morogh"] = true,
+  Durotar = true, Mulgore = true, ["Tirisfal Glades"] = true, Teldrassil = true }
 local function locationKey()
   local zone = C.GetZone()
   local subzone = GetSubZoneText and C.Safe(GetSubZoneText())
@@ -28,7 +30,7 @@ local function detectMarket()
   local override = db and db.marketOverrides and db.marketOverrides[key]
   if override == "faction" or override == "neutral" or override == "unknown" then return override end
   if neutralZones[zone] or neutralZones[subzone] then return "neutral" end
-  if factionZones[zone] then return "faction" end
+  if factionZones[zone] or factionZones[subzone] then return "faction" end
   return "unknown"
 end
 local PL = {}
@@ -240,72 +242,194 @@ local function csvField(s)
   return s
 end
 
-function PL.BuildCSV(days, onlyItem, now, maxRows, kind)
-  local target = db and db.realms[marketKey(kind)]
-  now, maxRows = now or C.Now(), maxRows or 20000
-  local cutoff = days and (now - days * 86400) or 0
-  local rows, ids = { "itemID,name,date,min_buyout_copper,median_copper,quantity,source" }, {}
-  for id in pairs(target and target.items or {}) do if not onlyItem or id == onlyItem then ids[#ids + 1] = id end end
-  table.sort(ids)
-  local truncated = false
-  for _, id in ipairs(ids) do
-    local it = target.items[id]
-    for _, o in ipairs(it.pts) do
-      if o.t >= cutoff then
-        if #rows > maxRows then truncated = true break end
-        rows[#rows + 1] = table.concat({ id, csvField(it.name), date("!%Y-%m-%dT%H:%M:%SZ", o.t),
-          o.min, math.floor(o.median or o.min), o.qty or 0, o.src or "" }, ",")
-      end
-    end
-    if truncated then break end
-  end
-  return table.concat(rows, "\n"), #rows - 1, truncated
+local CSV_HEADER = "itemID,name,date,min_buyout_copper,median_copper,quantity,source"
+local MARKETS = { "faction", "neutral", "unknown" }
+local function exportHeader(kind)
+  return CSV_HEADER .. (kind == "all" and ",market_bucket,observation_market" or "")
 end
 
--- Full scan: lowest + median unit buyout and total quantity per item; chunked; waits out combat.
-local processing = false
+-- Deterministic market/item ordering. Never relabel legacy records as verified faction prices.
+local function visitCSV(days, onlyItem, now, kind, visit, tick)
+  local cutoff = days and (now - days * 86400) or 0
+  for _, bucket in ipairs(kind == "all" and MARKETS or { kind or "faction" }) do
+    local target = db and db.realms[marketKey(bucket)]
+    local ids = {}
+    for id in pairs(target and target.items or {}) do
+      if not onlyItem or id == onlyItem then ids[#ids + 1] = id end
+    end
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+      local it = target.items[id]
+      for _, o in ipairs(it.pts) do
+        if o.t >= cutoff then
+          local line = table.concat({ id, csvField(it.name), date("!%Y-%m-%dT%H:%M:%SZ", o.t),
+            o.min, math.floor(o.median or o.min), o.qty or 0, o.src or "" }, ",")
+          if kind == "all" then line = line .. "," .. bucket .. "," .. csvField(o.market or "legacy") end
+          if visit(line) == false then return false end
+        end
+        if tick then tick() end
+      end
+    end
+  end
+  return true
+end
+
+-- Retain the public API and its historical 20,000-row default. UI exports use bounded pages instead.
+function PL.BuildCSV(days, onlyItem, now, maxRows, kind)
+  local rows = { exportHeader(kind) }
+  local complete = visitCSV(days, onlyItem, now or C.Now(), kind, function(line)
+    if #rows > (maxRows or 20000) then return false end
+    rows[#rows + 1] = line
+  end)
+  return table.concat(rows, "\n"), #rows - 1, not complete
+end
+
+local PAGE_ROWS, PAGE_BYTES = 500, 24000
+function PL.BuildExportPages(days, onlyItem, now, kind, tick)
+  local header = exportHeader(kind)
+  local pages, rows, bytes, total = {}, { header }, #header, 0
+  local function flush()
+    pages[#pages + 1] = { text = table.concat(rows, "\n"), count = #rows - 1 }
+    rows, bytes = { header }, #header
+  end
+  visitCSV(days, onlyItem, now or C.Now(), kind, function(line)
+    if #rows > 1 and (#rows > PAGE_ROWS or bytes + #line + 1 > PAGE_BYTES) then flush() end
+    rows[#rows + 1] = line
+    bytes, total = bytes + #line + 1, total + 1
+  end, tick)
+  if #rows > 1 or #pages == 0 then flush() end
+  return pages, total
+end
+
+local exportState, exportGeneration = nil, 0
+local lastExport = "none"
+local function showExportPage(page)
+  if not exportState then Core.Print("start an export first: /pricelog export all") return end
+  local state = exportState
+  if page < 1 or page > #state.pages then
+    Core.Print(("page must be between 1 and %d."):format(#state.pages)) return
+  end
+  state.page = page
+  local p = state.pages[page]
+  Core.ShowText("Export", ("CSV %s: page %d/%d (%d rows). Ctrl+C"):format(state.kind, page, #state.pages, p.count), p.text)
+  lastExport = ("%s: %d total; page %d/%d: %d rows"):format(state.kind, state.total, page, #state.pages, p.count)
+  Core.Print(("export %s: %d total rows; page %d/%d. Copy each page; /pricelog export next, prev or page N. Keep only the first CSV header."):format(
+    state.kind, state.total, page, #state.pages))
+  if state.total == 0 then Core.Print("no matching records. Try /pricelog export all and /pricelog stats.") end
+end
+
+local function startExport(days, item, kind)
+  exportGeneration = exportGeneration + 1
+  local generation = exportGeneration
+  exportState = nil
+  lastExport = "building " .. (kind or "faction")
+  local now, visited = C.Now(), 0
+  local worker = coroutine.create(function()
+    return PL.BuildExportPages(days, item, now, kind, function()
+      visited = visited + 1
+      if visited % 500 == 0 then coroutine.yield() end
+    end)
+  end)
+  local function step()
+    if generation ~= exportGeneration then return end
+    local ok, pages, total = coroutine.resume(worker)
+    if not ok then
+      lastExport = "failed"
+      Core.RecordError("export", pages)
+      Core.Print("export failed; /pricelog report for details. Saved data is unchanged.")
+    elseif coroutine.status(worker) == "dead" then
+      exportState = { pages = pages, total = total, kind = kind or "faction", page = 1 }
+      showExportPage(1)
+    else
+      C_Timer.After(0, step)
+    end
+  end
+  step()
+  if not exportState and lastExport ~= "failed" then Core.Print("building CSV pages; keep the game open until the export window appears.") end
+end
+
+-- Full scan: each generation owns its callbacks. A newer update cancels the old worker
+-- immediately, so a stale callback cannot clear the new worker or block the final update.
+local processing, pendingScan
+local lastScanStatus = "none"
+local function cancelScan()
+  scanToken = scanToken + 1
+  processing, pendingScan = nil, nil
+end
 function PL.ProcessReplicate()
   if processing or not ahOpen then return end
-  local target, token = realmData(market), scanToken
-  local function valid() return ahOpen and token == scanToken end
+  local kind, token = market, scanToken
+  local target = realmData(kind)
+  local function valid() return ahOpen and token == scanToken and processing == token end
   local n = C.AHNumReplicate()
-  if n == 0 then return end -- nothing streamed in (e.g. the AH closed): don't count an empty scan
-  processing = true
-  local acc, i, now = {}, 0, C.Now()
+  if n == 0 then
+    lastScanStatus = "empty: received 0"
+    Core.Print("full scan returned no auction rows; no scan was recorded. Try again after the AH cooldown.")
+    return
+  end
+  processing = token
+  local acc, i, accepted, now = {}, 0, 0, C.Now()
   local function finish()
     local k, summary = 0, {}
     for id, a in pairs(acc) do
-      PL.Record(id, a.name, a.min, PL.Median(a.units), a.qty, "scan", now, target, market)
+      PL.Record(id, a.name, a.min, PL.Median(a.units), a.qty, "scan", now, target, kind)
       summary[id] = a.min
       k = k + 1
     end
-    target.lastScan, target.scans = now, (target.scans or 0) + 1
-    processing = false
-    for _, p in ipairs(sources.list) do
-      if market == "faction" and type(p.spec.onScan) == "function" then sources.Call(p, "onScan", summary) end
+    processing = nil
+    lastScanStatus = ("received %d; processed %d; skipped %d; stored %d items (%s)"):format(n, accepted, n - accepted, k, kind or "unknown")
+    if k == 0 then
+      Core.Print("full scan contained no usable buyouts; no scan was recorded. " .. lastScanStatus .. ".")
+      return
     end
-    Core.Print("logged " .. k .. " items from the full scan.")
+    target.lastScan, target.scans = now, (target.scans or 0) + 1
+    for _, p in ipairs(sources.list) do
+      if kind == "faction" and type(p.spec.onScan) == "function" then sources.Call(p, "onScan", summary) end
+    end
+    Core.Print("logged " .. k .. " items from the full scan. " .. lastScanStatus .. ".")
   end
-  local function step()
-    if not valid() then processing = false; return end
-    if C.InCombat() then C_Timer.After(1, function() if not Core.SafeCall("scan", step) then processing = false end end) return end
+  local step, run
+  step = function()
+    if not valid() then return end
+    if C.InCombat() then C_Timer.After(1, run) return end
     local stop = math.min(i + 500, n)
     while i < stop do
       local itemID, name, count, buyout = C.AHReplicateRow(i)
-      if itemID then
+      if itemID and positive(itemID) and itemID == math.floor(itemID) and positive(count) and positive(buyout) then
         local unit = math.floor(buyout / count)
-        local a = acc[itemID]
-        if not a then a = { min = unit, qty = 0, units = {}, name = name }; acc[itemID] = a end
-        if unit < a.min then a.min = unit end
-        a.qty = a.qty + count
-        a.units[#a.units + 1] = unit
+        if positive(unit) then
+          local a = acc[itemID]
+          if not a then a = { min = unit, qty = 0, units = {}, name = name }; acc[itemID] = a end
+          if unit < a.min then a.min = unit end
+          a.qty = a.qty + count
+          a.units[#a.units + 1] = unit
+          accepted = accepted + 1
+        end
       end
       i = i + 1
     end
-    if i < n then C_Timer.After(0, function() if not Core.SafeCall("scan", step) then processing = false end end) else finish() end
+    if i < n then C_Timer.After(0, run) else finish() end
   end
-  local ok = Core.SafeCall("scan", step)
-  if not ok then processing = false end
+  run = function()
+    if not valid() then return end
+    if not Core.SafeCall("scan", step) and processing == token then
+      processing = nil
+      lastScanStatus = ("failed: received %d; processed %d; inspected %d"):format(n, accepted, i)
+      Core.Print("full scan failed; /pricelog report for details.")
+    end
+  end
+  run()
+end
+
+local function marketStats()
+  local lines = {}
+  for _, kind in ipairs(MARKETS) do
+    local r = db.realms[marketKey(kind)]
+    local items, points = 0, 0
+    for _, it in pairs(r and r.items or {}) do items = items + 1; points = points + #it.pts end
+    lines[#lines + 1] = ("%s: %d items, %d points, %d full scans"):format(kind, items, points, r and r.scans or 0)
+  end
+  return lines
 end
 
 local function OnBrowse()
@@ -354,13 +478,17 @@ f:SetScript("OnEvent", function(_, event, arg1)
       if r ~= realm and next(r.items) == nil then db.realms[key] = nil end
     end
   elseif event == "AUCTION_HOUSE_SHOW" then
-    ahOpen = true; scanToken = scanToken + 1; market = detectMarket(); realm = realmData()
+    cancelScan(); ahOpen = true; market = detectMarket(); realm = realmData()
+    if market == "unknown" then Core.Print("AH market unclassified. Use /pricelog market or /pricelog here faction|neutral; old records stay separate.") end
   elseif event == "AUCTION_HOUSE_CLOSED" then
-    ahOpen = false; scanToken = scanToken + 1; market = nil
+    if processing or pendingScan then lastScanStatus = "cancelled: AH closed" end
+    cancelScan(); ahOpen = false; market = nil
   elseif event == "REPLICATE_ITEM_LIST_UPDATE" then
     -- Fires repeatedly while item info streams in: process once, 2s after the last update.
     -- Also captures a full scan started from MatTooltip, so one scan feeds every addon.
-    scanToken = scanToken + 1
+    if not ahOpen then return end
+    cancelScan()
+    lastScanStatus = "receiving auction results"
     local token = scanToken
     C_Timer.After(2, function() if ahOpen and token == scanToken then PL.ProcessReplicate() end end)
   elseif not ahOpen or C.InCombat() then return
@@ -421,24 +549,45 @@ SlashCmdList.KENNYPRICELOG = function(msg)
     if not C.AHReady() then Core.Print("AH busy, try again shortly.") return end
     local mine, by, left = ns.Hub.ClaimScan(ADDON)
     if not mine then Core.Print(("%s %s; %s %d min. %s"):format(L["a full scan was already started by"], by or "?", L["next one in"], math.ceil(left / 60), L["Its results are recorded here too."])) return end
-    C.AHReplicate()
+    local request = {}
+    pendingScan = request
+    lastScanStatus = "requested; waiting for auction results"
+    if not C.AHReplicate() then
+      pendingScan = nil
+      lastScanStatus = "replicate API unavailable"
+      Core.Print("full scan could not be requested; /pricelog report for details.")
+      return
+    end
+    C_Timer.After(120, function()
+      if pendingScan == request then
+        pendingScan = nil
+        lastScanStatus = "timed out waiting for auction results"
+        Core.Print("no full-scan results received after 2 minutes; your saved prices are intact. /pricelog report for details.")
+      end
+    end)
     Core.Print("full scan requested. Stay at the AH until it reports.")
   elseif cmd == "here" then
     if not ahOpen or C.InCombat() then Core.Print("open the AH out of combat first.") return end
     if rest ~= "faction" and rest ~= "neutral" and rest ~= "unknown" and rest ~= "auto" then Core.Print("usage: /pricelog here faction|neutral|unknown|auto") return end
     db.marketOverrides = db.marketOverrides or {}
     db.marketOverrides[locationKey()] = rest ~= "auto" and rest or nil
-    market = detectMarket(); scanToken = scanToken + 1
+    cancelScan(); market = detectMarket()
     Core.Print("future observations here: " .. market .. "; old observations unchanged.")
   elseif cmd == "market" then
     Core.Print("current AH: " .. (PL.CurrentMarket() or "closed") .. "; classification uses location and your overrides.")
   elseif cmd == "export" then
     local first, remainder = rest:match("^(%S+)%s*(.*)$")
-    local kind = (first == "faction" or first == "neutral" or first == "unknown") and first or nil
-    local days, item = parseArgs(kind and remainder or rest)
-    local text, rows, truncated = PL.BuildCSV(days, item, nil, nil, kind)
-    Core.ShowText("Export", ("PriceLog %s CSV: %d rows%s. Ctrl+C to copy."):format(kind or "faction", rows,
-      truncated and " (truncated: narrow it with days or an itemID)" or ""), text)
+    if first == "next" or first == "prev" then
+      showExportPage((exportState and exportState.page or 1) + (first == "next" and 1 or -1))
+    elseif first == "page" then
+      local page = tonumber(remainder)
+      if page and page == math.floor(page) then showExportPage(page)
+      else Core.Print("usage: /pricelog export page N") end
+    else
+      local kind = (first == "all" or first == "faction" or first == "neutral" or first == "unknown") and first or nil
+      local days, item = parseArgs(kind and remainder or rest)
+      startExport(days, item, kind)
+    end
   elseif cmd == "trend" then
     local _, id = parseArgs("0 " .. rest)
     if not id then Core.Print("usage: /pricelog trend <itemID or link>") return end
@@ -466,6 +615,8 @@ SlashCmdList.KENNYPRICELOG = function(msg)
       Core.ShowText("Watchlist", "Faction asking prices; no automatic purchases", table.concat(lines, "\n"))
     end
   elseif cmd == "stats" then
+    for _, line in ipairs(marketStats()) do Core.Print(line) end
+    Core.Print("last scan attempt: " .. lastScanStatus .. "; last export: " .. lastExport)
     local n, o = 0, 0
     for _, it in pairs(realm.items) do n = n + 1; o = o + #it.pts end
     local _, _, kb = PL.Size()
@@ -476,12 +627,14 @@ SlashCmdList.KENNYPRICELOG = function(msg)
   elseif cmd == "report" then
     local n = 0
     for _ in pairs(realm.items) do n = n + 1 end
-    Core.ShowReport({ "schema " .. tostring(db.schema), "realm " .. C.RealmFaction(), "items " .. n,
+    local lines = { "schema " .. tostring(db.schema), "realm " .. C.RealmFaction(), "items " .. n,
       "full scans " .. tostring(realm.scans), "last scan " .. (realm.lastScan > 0 and date("%Y-%m-%d %H:%M", realm.lastScan) or "never"),
-      "sources " .. #sources.list })
+      "last scan attempt: " .. lastScanStatus, "last export: " .. lastExport, "sources " .. #sources.list }
+    for _, line in ipairs(marketStats()) do lines[#lines + 1] = line end
+    Core.ShowReport(lines)
   elseif cmd == "wipe" and rest == "confirm" then
     db.realms[C.RealmFaction()] = nil; realm = realmData(); Core.Print("log wiped for " .. C.RealmFaction() .. ".")
   else
-    Core.Print("/pricelog scan | here faction|neutral|unknown|auto | market | export [market] [days] [itemID] | trend <itemID> | watch add/remove/list | stats | plugins | debug | report | wipe confirm")
+    Core.Print("/pricelog scan | here faction|neutral|unknown|auto | market | export [all|faction|neutral|unknown] [days] [itemID] | export next/prev/page N | trend <itemID> | watch add/remove/list | stats | plugins | debug | report | wipe confirm")
   end
 end
