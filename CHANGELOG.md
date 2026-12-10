@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.2
+- KennyShared 2.0.1: settings load safely after going back to an older version of the addon; saved data from a newer version no longer causes a Lua error on login.
+
 ## 0.4.1
 - Export all three markets with `/pricelog export all`; combined CSV identifies market bucket and observation provenance, including legacy records.
 - CSV exports are split into copyable pages with next, previous and direct page navigation, without the previous UI-wide 20,000-row cap. Individual-market CSV columns remain unchanged.

@@ -1,6 +1,6 @@
 <p align="center"><img src="media/logo.png" alt="PriceLog logo" width="200"></p>
 
-# Price Log (WoW: Forever) v0.4.1
+# Price Log (WoW: Forever) v0.4.2
 
 Use `/pricelog market` to inspect market classification and `/pricelog here faction|neutral|unknown|auto` to correct it. `/pricelog export neutral` or `export unknown` exports isolated history. Legacy observations remain saved and may mix markets.
 
