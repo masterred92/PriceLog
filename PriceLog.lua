@@ -9,6 +9,8 @@ local SCHEMA = 1
 local SOURCE_FORMAT = 1
 local SCAN_COOLDOWN = 15 * 60 -- ReplicateItems is limited to about once per 15 minutes
 local DEFAULTS = { maxPoints = 200, keepDays = 90, dedupSeconds = 60, trendBand = 0.10 }
+local STALE_SECONDS = 3 * 86400 -- asking prices older than this are flagged, not treated as current
+local MIN_SAMPLES = 3 -- fewer observations than this is a thin sample, not a confident market price
 
 local db, settings, realm
 local ahOpen, scanToken, market = false, 0, nil
@@ -35,6 +37,8 @@ local function detectMarket()
 end
 local PL = {}
 KennyPriceLog = PL
+-- Public alias for companion addons. Existing KennyPriceLog callers keep working.
+if PriceLog == nil then PriceLog = PL end
 function PL.CurrentMarket() return ahOpen and market or nil end
 
 local migrations = {} -- schema 1 is the first release; future changes add [2] = function(db) ... end
@@ -230,10 +234,30 @@ function PL.MarketSnapshot(itemID, days, now, kind)
   local med = PL.Median(prices)
   local qty = C.SafeNumber(latest.qty)
   if qty and qty < 0 then qty = nil end
+  local age = now - last
+  local thin, stale = #prices < MIN_SAMPLES, age > STALE_SECONDS
   return { itemID = itemID, realm = C.RealmFaction(), market = kind or "faction", days = days, observations = #prices, legacyObservations = legacy,
-    firstAt = first, latestAt = last, ageSeconds = now - last, spanSeconds = last - first,
+    firstAt = first, latestAt = last, ageSeconds = age, spanSeconds = last - first,
     min = lo, max = hi, median = med, latest = C.SafeNumber(latest.min),
-    listedQuantity = qty, source = latest.src, rangeRatio = (hi - lo) / med }
+    listedQuantity = qty, source = latest.src, rangeRatio = (hi - lo) / med,
+    stale = stale, thin = thin, confident = not stale and not thin }
+end
+
+-- Tiny read-only market summary for companion addons. Asking prices only; never a scan request.
+-- Returns a new table, or nil when this realm/faction has no observation in the last 7 days.
+-- stale/thin/confident tell callers when a single old or isolated scan is not a market price.
+function PL.GetPriceSummary(itemID, kind, now)
+  if kind ~= nil and kind ~= "faction" and kind ~= "neutral" and kind ~= "unknown" then return nil end
+  local snap = PL.MarketSnapshot(itemID, 7, now, kind)
+  if not snap then return nil end
+  return { itemID = snap.itemID, min = snap.min, median = snap.median, latest = snap.latest,
+    samples = snap.observations, ageSeconds = snap.ageSeconds, market = snap.market,
+    listedQuantity = snap.listedQuantity, stale = snap.stale, thin = snap.thin,
+    confident = snap.confident, source = "PriceLog" }
+end
+
+function PL.GetMarketPrice(itemID, kind, now)
+  return PL.GetPriceSummary(itemID, kind, now)
 end
 
 local function csvField(s)
@@ -303,7 +327,12 @@ end
 
 local exportState, exportGeneration = nil, 0
 local lastExport = "none"
+local function refuseCombat()
+  if C.InCombat() then Core.Print("not in combat.") return true end
+end
+
 local function showExportPage(page)
+  if refuseCombat() then return end
   if not exportState then Core.Print("start an export first: /pricelog export all") return end
   local state = exportState
   if page < 1 or page > #state.pages then
@@ -319,6 +348,7 @@ local function showExportPage(page)
 end
 
 local function startExport(days, item, kind)
+  if refuseCombat() then return end
   exportGeneration = exportGeneration + 1
   local generation = exportGeneration
   exportState = nil
@@ -504,6 +534,7 @@ ns.Hub.Provide("trend", ADDON, function(itemID)
   if med then return { label = label, median = med, change = change } end
 end)
 ns.Hub.Provide("market_snapshot", ADDON, function(itemID) return PL.MarketSnapshot(itemID) end)
+ns.Hub.Provide("price_summary", ADDON, function(itemID) return PL.GetPriceSummary(itemID) end)
 Core.RegisterTextPanel("Prices", function()
   local n, scans, last = PL.Stats()
   local items, points, kb = PL.Size()
@@ -576,6 +607,7 @@ SlashCmdList.KENNYPRICELOG = function(msg)
   elseif cmd == "market" then
     Core.Print("current AH: " .. (PL.CurrentMarket() or "closed") .. "; classification uses location and your overrides.")
   elseif cmd == "export" then
+    if refuseCombat() then return end
     local first, remainder = rest:match("^(%S+)%s*(.*)$")
     if first == "next" or first == "prev" then
       showExportPage((exportState and exportState.page or 1) + (first == "next" and 1 or -1))
@@ -606,6 +638,7 @@ SlashCmdList.KENNYPRICELOG = function(msg)
       local id = tonumber(rest2)
       if watches and id then watches[id] = nil; Core.Print("watch removed.") end
     else
+      if refuseCombat() then return end
       local rows = PL.WatchRows()
       local lines = {}
       for _, r in ipairs(rows) do
@@ -625,6 +658,7 @@ SlashCmdList.KENNYPRICELOG = function(msg)
   elseif cmd == "debug" then Core.PrintDebug()
   elseif cmd == "plugins" then for _, l in ipairs(sources.Describe()) do Core.Print(l) end
   elseif cmd == "report" then
+    if refuseCombat() then return end
     local n = 0
     for _ in pairs(realm.items) do n = n + 1 end
     local lines = { "schema " .. tostring(db.schema), "realm " .. C.RealmFaction(), "items " .. n,

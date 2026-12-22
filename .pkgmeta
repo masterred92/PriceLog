@@ -1,4 +1,4 @@
-# BigWigsMods/packager config. Project IDs are in PriceLog.toc (## X-Curse-Project-ID / ## X-Wago-ID).
+# BigWigsMods/packager config. The CurseForge project ID is in PriceLog.toc.
 package-as: PriceLog
 
 ignore:
