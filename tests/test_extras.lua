@@ -20,4 +20,8 @@ check(o.text == "1 prices, scan never", "LDB text updates")
 check(ttText(o):find("Items logged: 1"), "LDB tooltip")
 o.OnClick(nil, "LeftButton")
 check(W.prints[#W.prints]:find("1 items"), "LDB click shows stats")
+W.combat = true
+o.OnClick(nil, "RightButton")
+check(not _G["KennyPriceLogExportWindow"] or not _G["KennyPriceLogExportWindow"].shown, "LDB export ignored in combat")
+W.combat = false
 W.done("PriceLog extras")

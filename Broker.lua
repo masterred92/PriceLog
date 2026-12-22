@@ -26,6 +26,7 @@ function PL.InstallBroker()
     type = "data source", text = "Price Log", label = "Price Log",
     icon = "Interface\\AddOns\\PriceLog\\media\\icon",
     OnClick = function(_, button)
+      if button == "RightButton" and C.InCombat() then return end
       SlashCmdList.KENNYPRICELOG(button == "RightButton" and "export" or "stats")
     end,
     OnTooltipShow = function(tt)

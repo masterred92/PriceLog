@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.3
+- Read-only `GetMarketPrice` / `GetPriceSummary` for companion addons: median, minimum buyout, sample count and age, with `stale`, `thin` and `confident` flags. `KennyPriceLog` remains the saved global; `PriceLog` is an alias when that name is free.
+- Asking prices older than 3 days, or with fewer than 3 observations, are flagged instead of being treated as a confident market price. `MarketSnapshot` carries the same flags.
+- CSV export, watchlist and bug-report windows stay closed in combat. Browse and commodity recording, and full-scan processing, already wait until combat ends.
+- Existing SavedVariables, `GetLatest`, `GetTrustedPrice` and `MarketSnapshot` callers keep working.
+
 ## 0.4.2
 - KennyShared 2.0.1: settings load safely after going back to an older version of the addon; saved data from a newer version no longer causes a Lua error on login.
 
@@ -42,7 +48,7 @@
 - Tests now fail CI on any luacheck warning, and the API check also covers LibDataBroker calls.
 
 ## 0.1.0 (first public release)
-- Added the CurseForge and Wago project IDs to the TOC for automatic packaging, and an icon for the AddOns list (`media/icon.tga`).
+- Added the CurseForge project ID to the TOC for automatic packaging, and an icon for the AddOns list (`media/icon.tga`).
 - Logs AH prices from your own full scans and searches, stored separately for each realm and faction.
 - `/pricelog trend`, `/pricelog export` (CSV), a plugin API, and a bug-report window.
 - Known limitation: a scan at a **neutral** AH is stored under your faction. Use NeutralFlip for neutral prices; a fix is planned.

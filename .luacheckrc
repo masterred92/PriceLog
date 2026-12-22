@@ -2,7 +2,7 @@ std = "lua51"
 max_line_length = false
 exclude_files = { "tests/**", "tools/**", ".release/**", ".lua/**", ".luarocks/**", "wow-ui/**", "index/**", "hosts/**" }
 -- Our own globals (all Kenny-prefixed).
-globals = { "KennyPriceLog", "KennyPriceLogDB", "SLASH_KENNYPRICELOG1", "SLASH_KENNYPRICELOG2", "SlashCmdList" }
+globals = { "KennyPriceLog", "PriceLog", "KennyPriceLogDB", "SLASH_KENNYPRICELOG1", "SLASH_KENNYPRICELOG2", "SlashCmdList" }
 -- WoW API (checked against Blizzard's UI source by tools/verify_api.py) and our other addons' optional globals.
 read_globals = { "Auctionator", "C_Item", "C_AuctionHouse", "C_Timer", "C_Container", "C_AddOns", "C_RestrictedActions", "C_Map",
   "CreateFrame", "UIParent", "GameTooltip", "ItemRefTooltip", "TooltipDataProcessor", "Enum",

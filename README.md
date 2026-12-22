@@ -1,6 +1,6 @@
 <p align="center"><img src="media/logo.png" alt="PriceLog logo" width="200"></p>
 
-# Price Log (WoW: Forever) v0.4.2
+# Price Log (WoW: Forever) v0.4.3
 
 Use `/pricelog market` to inspect market classification and `/pricelog here faction|neutral|unknown|auto` to correct it. `/pricelog export neutral` or `export unknown` exports isolated history. Legacy observations remain saved and may mix markets.
 
@@ -11,7 +11,7 @@ Use `/pricelog market` to inspect market classification and `/pricelog here fact
 [Explore the MasterRed addon collection](https://github.com/masterred92)
 
 
-[![Tests](https://github.com/masterred92/PriceLog/actions/workflows/tests.yml/badge.svg)](https://github.com/masterred92/PriceLog/actions/workflows/tests.yml) [![WoW: Forever](https://img.shields.io/badge/WoW%3A%20Forever-Interface%2016001-c8a165)](https://github.com/masterred92/PriceLog/blob/main/PriceLog.toc) [![Release](https://img.shields.io/github/v/release/masterred92/PriceLog?label=release)](https://github.com/masterred92/PriceLog/releases) [![License: MIT](https://img.shields.io/github/license/masterred92/PriceLog)](https://github.com/masterred92/PriceLog/blob/main/LICENSE) [![CurseForge](https://img.shields.io/badge/CurseForge-PriceLog-f16436)](https://www.curseforge.com/wow/addons/pricelog) [![Wago](https://img.shields.io/badge/Wago-PriceLog-c1272d)](https://addons.wago.io/addons/pricelog)
+[![Tests](https://github.com/masterred92/PriceLog/actions/workflows/tests.yml/badge.svg)](https://github.com/masterred92/PriceLog/actions/workflows/tests.yml) [![WoW: Forever](https://img.shields.io/badge/WoW%3A%20Forever-Interface%2016001-c8a165)](https://github.com/masterred92/PriceLog/blob/main/PriceLog.toc) [![Release](https://img.shields.io/github/v/release/masterred92/PriceLog?label=release)](https://github.com/masterred92/PriceLog/releases) [![License: MIT](https://img.shields.io/github/license/masterred92/PriceLog)](https://github.com/masterred92/PriceLog/blob/main/LICENSE) [![CurseForge](https://img.shields.io/badge/CurseForge-PriceLog-f16436)](https://www.curseforge.com/wow/addons/pricelog)
 
 Records auction house prices **from your own scans and searches** into SavedVariables, kept separately for each realm and faction:
 - **Full scan:** `/pricelog scan` at an open AH. This is Blizzard's full-AH replicate, limited to about once per 15 minutes; the addon tells you how long is left. For every item it stores the lowest unit buyout, the median unit buyout and the total quantity.
@@ -31,11 +31,10 @@ WoW addons can't write files, so there are two ways to get the data out:
 **Extras**
 - **LDB display:** with Titan Panel, ChocolateBar, Bazooka or another LibDataBroker display, Price Log shows how many prices are logged and when your last full scan was. Left-click prints stats, right-click opens the CSV export.
 
-**Market observations:** compatible companions can query the read-only `MarketSnapshot` API. Observations are asking prices, not sales. New neutral and unidentified AH observations are isolated from faction history; older records may still contain mixed-market observations.
+**Market observations:** compatible companions can query the read-only `KennyPriceLog.GetMarketPrice(itemID)` / `GetPriceSummary(itemID)` API (also available as `PriceLog`). Each call returns a new table with `min`, `median`, `latest`, `samples`, `ageSeconds`, `market`, and the flags `stale`, `thin` and `confident`. A price older than 3 days is `stale`; fewer than 3 observations is `thin`. Callers should treat `confident == false` as incomplete data, not as a market price. `MarketSnapshot` remains available and now carries the same flags. Observations are asking prices, not sales. New neutral and unidentified AH observations are isolated from faction history; older records may still contain mixed-market observations.
 
 ## Download
 - **CurseForge:** https://www.curseforge.com/wow/addons/pricelog. Author: [MasterRed92](https://www.curseforge.com/members/masterred/projects).
-- **Wago Addons:** https://addons.wago.io/addons/pricelog.
 - **GitHub:** [Releases](https://github.com/masterred92/PriceLog/releases) · [Issues](https://github.com/masterred92/PriceLog/issues)
 - **Companion addons** (optional, they share AH scans): [NeutralFlip](https://github.com/masterred92/NeutralFlip) · [MatTooltip](https://github.com/masterred92/MatTooltip) · [GoldPerSpot](https://github.com/masterred92/GoldPerSpot) · [Dwarf Explorer's Bible](https://www.curseforge.com/wow/addons/dwarf-explorers-bible)
 
