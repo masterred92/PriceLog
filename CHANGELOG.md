@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.4
+- Supports WoW: Forever 1.60.1 and 1.60.2.
+
 ## 0.4.3
 - Read-only `GetMarketPrice` / `GetPriceSummary` for companion addons: median, minimum buyout, sample count and age, with `stale`, `thin` and `confident` flags. `KennyPriceLog` remains the saved global; `PriceLog` is an alias when that name is free.
 - Asking prices older than 3 days, or with fewer than 3 observations, are flagged instead of being treated as a confident market price. `MarketSnapshot` carries the same flags.

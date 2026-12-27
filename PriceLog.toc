@@ -1,8 +1,8 @@
-## Interface: 16001
+## Interface: 16001, 16002
 ## Title: Price Log
 ## Notes: Logs prices from your own AH scans and searches; /pricelog export gives a CSV.
 ## Author: Kenny
-## Version: 0.4.3
+## Version: 0.4.4
 ## SavedVariables: KennyPriceLogDB
 ## OptionalDeps: LibDataBroker-1.1
 ## X-License: MIT
